@@ -235,15 +235,18 @@ if st.button("Predict Rainfall", type="primary"):
 
         col1, col2 = st.columns(2)
 
-        col1.metric(
-            "🌧️ Rainfall Probability",
-            f"{rain_probability:.2f}%"
-        )
-
-        col2.metric(
-            "☀️ No Rainfall Probability",
-            f"{no_rain_probability:.2f}%"
-        )
+        st.markdown(f"""
+<div style="display:flex;gap:15px;flex-wrap:wrap;">
+<div style="background:#19243a;padding:25px;border-radius:15px;flex:1;min-width:200px;">
+<h3 style="color:white;">🌧️ Rainfall Probability</h3>
+<h1 style="color:#36d399;">{rain_probability:.2f}%</h1>
+</div>
+<div style="background:#19243a;padding:25px;border-radius:15px;flex:1;min-width:200px;">
+<h3 style="color:white;">☀️ No Rainfall Probability</h3>
+<h1 style="color:#60a5fa;">{no_rain_probability:.2f}%</h1>
+</div>
+</div>
+""", unsafe_allow_html=True)
 
         st.subheader("Probability Comparison")
 
