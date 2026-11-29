@@ -273,45 +273,40 @@ if st.button("Predict Rainfall", type="primary"):
         st.error("Prediction failed.")
         st.code(str(e))
 
-
 # ---------------- MODEL PERFORMANCE ----------------
 
 st.divider()
 st.header("📊 Model Performance")
 
-if trained_accuracy is not None:
-    st.metric(
-        "Accuracy of Current Trained Model",
-        f"{trained_accuracy * 100:.2f}%"
-    )
+st.markdown("""
+<div style="display:flex;gap:15px;flex-wrap:wrap;">
 
-    st.subheader("Confusion Matrix")
-    st.dataframe(
-        pd.DataFrame(
-            trained_matrix,
-            index=["Actual No Rain", "Actual Rain"],
-            columns=["Predicted No Rain", "Predicted Rain"]
-        ),
-        use_container_width=True
-    )
+<div style="background:#19243a;padding:22px;border-radius:15px;flex:1;min-width:220px;">
+<h3 style="color:white;">Logistic Regression</h3>
+<h1 style="color:#36d399;">83.78%</h1>
+<p style="color:white;">Model Accuracy</p>
+</div>
 
-else:
-    st.metric("Logistic Regression Accuracy", "83.78%")
-    st.metric("Random Forest Accuracy", "78.38%")
+<div style="background:#19243a;padding:22px;border-radius:15px;flex:1;min-width:220px;">
+<h3 style="color:white;">Random Forest</h3>
+<h1 style="color:#60a5fa;">78.38%</h1>
+<p style="color:white;">Model Accuracy</p>
+</div>
 
-    st.caption(
-        "These are the previously recorded project evaluation results."
-    )
+</div>
+""", unsafe_allow_html=True)
 
-    st.subheader("Previously Recorded Confusion Matrix")
-    st.dataframe(
-        pd.DataFrame(
-            [[16, 8], [4, 46]],
-            index=["Actual No Rain", "Actual Rain"],
-            columns=["Predicted No Rain", "Predicted Rain"]
-        ),
-        use_container_width=True
-    )
+st.subheader("Accuracy Comparison")
+
+accuracy_df = pd.DataFrame({
+    "Accuracy (%)": [83.78, 78.38]
+}, index=["Logistic Regression", "Random Forest"])
+
+st.bar_chart(accuracy_df)
+
+st.caption(
+    "Previously recorded model evaluation results."
+)
 
 
 # ---------------- DATASET ANALYSIS ----------------
