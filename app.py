@@ -23,10 +23,10 @@ st.markdown("""
     background-color: #101827;
     color: white;
 }
-div[data-testid="stMetric"] {
-    background-color: #1c2940;
-    padding: 15px;
-    border-radius: 12px;
+div[data-testid="stMetric"] label,
+div[data-testid="stMetric"] [data-testid="stMetricValue"] {
+    color: white !important;
+}
 }
 </style>
 """, unsafe_allow_html=True)
