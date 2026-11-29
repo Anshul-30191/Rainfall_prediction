@@ -1,0 +1,327 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import pickle
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, confusion_matrix
+from sklearn.ensemble import RandomForestClassifier
+from datetime import datetime
+import os
+
+# ==========================================
+# PAGE CONFIGURATION
+# ==========================================
+st.set_page_config(
+    page_title="Rainfall Prediction System",
+    page_icon="🌧️",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+st.markdown("""
+    <style>
+    .main-header {
+        font-size: 2.3rem;
+        font-weight: 700;
+        color: #1E88E5;
+        text-align: center;
+        margin-bottom: 0.2rem;
+    }
+    .sub-header {
+        font-size: 1.05rem;
+        color: #555;
+        text-align: center;
+        margin-bottom: 1.8rem;
+    }
+    .college-card {
+        background-color: #f0f4f8;
+        padding: 20px;
+        border-radius: 12px;
+        border-left: 6px solid #1E88E5;
+        line-height: 1.8;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
+# ==========================================
+# SESSION STATE FOR PREDICTION HISTORY
+# ==========================================
+if "history" not in st.session_state:
+    st.session_state.history = []
+
+# ==========================================
+# LOAD DATASET & MODEL HELPER FUNCTIONS
+# ==========================================
+@st.cache_data
+def load_and_clean_data(csv_path="Rainfall.csv"):
+    if not os.path.exists(csv_path):
+        return None
+    df = pd.read_csv(csv_path)
+    df.columns = df.columns.str.strip()
+    df = df.dropna()
+    if df['rainfall'].dtype == object:
+        df['rainfall'] = df['rainfall'].str.strip().str.lower().map({'yes': 1, 'no': 0})
+    return df
+
+@st.cache_resource
+def load_model(model_path="rainfall_model.pkl"):
+    if os.path.exists(model_path):
+        with open(model_path, "rb") as f:
+            return pickle.load(f)
+    return None
+
+# ==========================================
+# SIDEBAR NAVIGATION & COLLEGE SUMMARY
+# ==========================================
+with st.sidebar:
+    st.title("🌧️ Navigation")
+    page = st.radio(
+        "Select Section:",
+        [
+            "🌧️ Rainfall Prediction",
+            "📊 Model Accuracy & Confusion Matrix",
+            "📜 Prediction History",
+            "🎓 College Details"
+        ]
+    )
+    
+    st.markdown("---")
+    st.subheader("🎓 College Details")
+    st.info(
+        "**Project:** Rainfall Prediction Website\n\n"
+        "**Student Name:** [Apna Naam Likhein]\n\n"
+        "**Roll No:** [Apna Roll No]\n\n"
+        "**College:** [Apne College Ka Naam]"
+    )
+
+# ==========================================
+# MAIN HEADER
+# ==========================================
+st.markdown('<div class="main-header">🌧️ Rainfall Prediction Website</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-header">Machine Learning Weather Forecasting with Probability & Model Analytics</div>', unsafe_allow_html=True)
+
+df = load_and_clean_data("Rainfall.csv")
+model = load_model("rainfall_model.pkl")
+
+FEATURES = [
+    'pressure', 'maxtemp', 'temparature', 'mintemp', 'dewpoint',
+    'humidity', 'cloud', 'sunshine', 'winddirection', 'windspeed'
+]
+
+# ==========================================
+# PAGE 1: RAINFALL PREDICTION
+# ==========================================
+if page == "🌧️ Rainfall Prediction":
+    st.subheader("🌦️ Enter Weather Parameters")
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        pressure = st.number_input("Pressure (hPa)", min_value=980.0, max_value=1050.0, value=1015.0, step=0.1)
+        maxtemp = st.number_input("Max Temperature (°C)", min_value=-10.0, max_value=50.0, value=26.0, step=0.1)
+        temparature = st.number_input("Mean Temperature (°C)", min_value=-10.0, max_value=45.0, value=23.0, step=0.1)
+        mintemp = st.number_input("Min Temperature (°C)", min_value=-15.0, max_value=40.0, value=20.0, step=0.1)
+
+    with col2:
+        dewpoint = st.number_input("Dew Point (°C)", min_value=-15.0, max_value=35.0, value=19.0, step=0.1)
+        humidity = st.slider("Humidity (%)", min_value=0, max_value=100, value=82)
+        cloud = st.slider("Cloud Cover (%)", min_value=0, max_value=100, value=75)
+
+    with col3:
+        sunshine = st.number_input("Sunshine (Hours)", min_value=0.0, max_value=15.0, value=3.5, step=0.1)
+        winddirection = st.number_input("Wind Direction (Degrees)", min_value=0.0, max_value=360.0, value=70.0, step=5.0)
+        windspeed = st.number_input("Wind Speed (km/h)", min_value=0.0, max_value=120.0, value=18.5, step=0.5)
+
+    st.markdown("---")
+    
+    if st.button("🔍 Predict Rainfall", type="primary", use_container_width=True):
+        active_model = model
+        if active_model is None and df is not None:
+            active_model = RandomForestClassifier(n_estimators=100, random_state=42)
+            active_model.fit(df[FEATURES], df['rainfall'])
+
+        if active_model is None:
+            st.error("⚠️ `rainfall_model.pkl` ya `Rainfall.csv` nahi mili! Dono files ko same folder mein rakhein.")
+        else:
+            input_data = pd.DataFrame([[
+                pressure, maxtemp, temparature, mintemp, dewpoint,
+                humidity, cloud, sunshine, winddirection, windspeed
+            ]], columns=FEATURES)
+            
+            try:
+                probabilities = active_model.predict_proba(input_data)[0]
+            except ValueError:
+                input_data_with_day = input_data.copy()
+                input_data_with_day.insert(0, 'day', 15)
+                probabilities = active_model.predict_proba(input_data_with_day)[0]
+
+            classes = list(active_model.classes_)
+            if 'yes' in [str(c).lower() for c in classes]:
+                yes_idx = [str(c).lower() for c in classes].index('yes')
+                no_idx = [str(c).lower() for c in classes].index('no')
+            else:
+                yes_idx = classes.index(1)
+                no_idx = classes.index(0)
+
+            rain_prob = round(probabilities[yes_idx] * 100, 2)
+            no_rain_prob = round(probabilities[no_idx] * 100, 2)
+            pred_label = "YES" if rain_prob >= 50 else "NO"
+
+            st.subheader("📢 Prediction Result")
+            res_col1, res_col2, res_col3 = st.columns(3)
+
+            with res_col1:
+                if pred_label == "YES":
+                    st.error(f"### Prediction: **{pred_label}** 🌧️")
+                else:
+                    st.success(f"### Prediction: **{pred_label}** ☀️")
+
+            with res_col2:
+                st.metric(label="🌧️ Rainfall की संभावना (%)", value=f"{rain_prob}%")
+                st.progress(int(rain_prob))
+
+            with res_col3:
+                st.metric(label="☀️ No Rainfall की संभावना (%)", value=f"{no_rain_prob}%")
+                st.progress(int(no_rain_prob))
+
+            fig, ax = plt.subplots(figsize=(6, 2.2))
+            bars = ax.barh(["No Rainfall ☀️", "Rainfall 🌧️"], [no_rain_prob, rain_prob], color=["#FFA726", "#1E88E5"])
+            ax.set_xlim(0, 105)
+            ax.set_xlabel("Probability (%)")
+            ax.set_title("Rainfall vs No Rainfall Probability (%)")
+            for bar in bars:
+                width = bar.get_width()
+                ax.text(width + 1.5, bar.get_y() + bar.get_height()/2, f"{width}%", va='center', fontweight='bold')
+            st.pyplot(fig)
+
+            st.session_state.history.insert(0, {
+                "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "Prediction": pred_label,
+                "Rainfall (%)": rain_prob,
+                "No Rainfall (%)": no_rain_prob,
+                "Pressure": pressure,
+                "Temp (°C)": temparature,
+                "Humidity (%)": humidity,
+                "Cloud (%)": cloud,
+                "Sunshine": sunshine,
+                "Wind Speed": windspeed
+            })
+
+# ==========================================
+# PAGE 2: MODEL ACCURACY & CONFUSION MATRIX
+# ==========================================
+elif page == "📊 Model Accuracy & Confusion Matrix":
+    st.subheader("📊 Model Accuracy Graph & Confusion Matrix")
+    
+    if df is None:
+        st.warning("⚠️ `Rainfall.csv` file nahi mili. Kripya dataset ko `Rainfall.csv` naam se folder mein rakhein.")
+    else:
+        X = df[FEATURES]
+        y = df['rainfall']
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+        
+        eval_model = model
+        if eval_model is None:
+            eval_model = RandomForestClassifier(n_estimators=100, random_state=42)
+            eval_model.fit(X_train, y_train)
+
+        try:
+            train_preds = eval_model.predict(X_train)
+            test_preds = eval_model.predict(X_test)
+        except ValueError:
+            X_train_day = X_train.copy()
+            X_train_day.insert(0, 'day', 15)
+            X_test_day = X_test.copy()
+            X_test_day.insert(0, 'day', 15)
+            train_preds = eval_model.predict(X_train_day)
+            test_preds = eval_model.predict(X_test_day)
+
+        if len(test_preds) > 0 and isinstance(test_preds[0], str):
+            train_preds = [1 if str(p).lower() == 'yes' else 0 for p in train_preds]
+            test_preds = [1 if str(p).lower() == 'yes' else 0 for p in test_preds]
+
+        train_acc = round(accuracy_score(y_train, train_preds) * 100, 2)
+        test_acc = round(accuracy_score(y_test, test_preds) * 100, 2)
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Training Accuracy", f"{train_acc}%")
+        m2.metric("Testing Accuracy", f"{test_acc}%")
+        m3.metric("Total Samples", len(df))
+
+        st.markdown("---")
+        col_graph, col_cm = st.columns(2)
+
+        with col_graph:
+            st.markdown("#### 📈 Model Accuracy Graph")
+            fig_acc, ax_acc = plt.subplots(figsize=(5, 4))
+            labels = ['Training Accuracy', 'Testing Accuracy']
+            scores = [train_acc, test_acc]
+            bars = ax_acc.bar(labels, scores, color=['#42A5F5', '#26A69A'], width=0.45)
+            ax_acc.set_ylim(0, 112)
+            ax_acc.set_ylabel("Accuracy (%)")
+            ax_acc.set_title("Model Accuracy Comparison")
+            for bar in bars:
+                yval = bar.get_height()
+                ax_acc.text(bar.get_x() + bar.get_width()/2, yval + 2, f"{yval}%", ha='center', fontweight='bold')
+            st.pyplot(fig_acc)
+
+        with col_cm:
+            st.markdown("#### 🧩 Confusion Matrix")
+            cm = confusion_matrix(y_test, test_preds)
+            fig_cm, ax_cm = plt.subplots(figsize=(5, 4))
+            sns.heatmap(
+                cm, annot=True, fmt='d', cmap='Blues',
+                xticklabels=['No Rain (NO)', 'Rain (YES)'],
+                yticklabels=['No Rain (NO)', 'Rain (YES)'],
+                ax=ax_cm
+            )
+            ax_cm.set_xlabel("Predicted Label")
+            ax_cm.set_ylabel("Actual Label")
+            ax_cm.set_title("Confusion Matrix (Test Data)")
+            st.pyplot(fig_cm)
+
+# ==========================================
+# PAGE 3: PREDICTION HISTORY
+# ==========================================
+elif page == "📜 Prediction History":
+    st.subheader("📜 Prediction History")
+    
+    if len(st.session_state.history) == 0:
+        st.info("Abhi tak koi prediction record nahi hai. Pehle 'Rainfall Prediction' tab par prediction karein.")
+    else:
+        history_df = pd.DataFrame(st.session_state.history)
+        st.dataframe(history_df, use_container_width=True)
+        
+        col_dl, col_clr = st.columns(2)
+        with col_dl:
+            st.download_button(
+                label="⬇️ Download Prediction History (CSV)",
+                data=history_df.to_csv(index=False).encode('utf-8'),
+                file_name="prediction_history.csv",
+                mime="text/csv"
+            )
+        with col_clr:
+            if st.button("🗑️ Clear History"):
+                st.session_state.history = []
+                st.rerun()
+
+# ==========================================
+# PAGE 4: COLLEGE DETAILS
+# ==========================================
+elif page == "🎓 College Details":
+    st.subheader("🎓 College & Student Details")
+    
+    st.markdown("""
+    <div class="college-card">
+        <h3>🏛️ Academic Project Information</h3>
+        <p><strong>College / University Name:</strong> [Apne College Ka Naam Likhein]</p>
+        <p><strong>Department:</strong> Computer Science & Engineering / IT</p>
+        <p><strong>Course & Semester:</strong> [B.Tech / BCA / MCA - Semester]</p>
+        <p><strong>Student Name:</strong> [Apna Poora Naam Likhein]</p>
+        <p><strong>Roll Number:</strong> [Apna Roll Number Likhein]</p>
+        <p><strong>Project Guide:</strong> [Prof. / Dr. Guide Ka Naam]</p>
+        <p><strong>Academic Session:</strong> 2025 – 2026</p>
+    </div>
+    """, unsafe_allow_html=True)
