@@ -1,361 +1,369 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-import pickle
 import os
+import pickle
+import joblib
 
-# ---------------- PAGE CONFIG ----------------
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, confusion_matrix
+
 st.set_page_config(
     page_title="Rainfall Prediction",
     page_icon="🌧️",
     layout="wide"
 )
 
-# ---------------- DESIGN ----------------
 st.markdown("""
 <style>
 .stApp {
-    background-color: #0e1525;
+    background-color: #101827;
     color: white;
 }
-h1, h2, h3 {
-    color: #e8f1ff;
-}
 div[data-testid="stMetric"] {
-    background: #19243a;
-    padding: 18px;
-    border-radius: 14px;
-    border: 1px solid #293b58;
-}
-.stButton>button {
-    width: 100%;
-    height: 55px;
+    background-color: #1c2940;
+    padding: 15px;
     border-radius: 12px;
-    font-weight: bold;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# ---------------- HEADER ----------------
-st.title("🌧️ Rainfall Prediction System")
-st.caption("Machine Learning Based Weather Prediction")
-
-st.markdown("""
-This application predicts the possibility of rainfall using
-weather parameters and a trained Machine Learning model.
-""")
-
-st.divider()
-
-# ---------------- MODEL LOAD ----------------
-@st.cache_resource
-def load_model():
-    with open("rainfall_model.pkl", "rb") as f:
-        model = pickle.load(f)
-
-    # Handle dictionary-based model files
-    if isinstance(model, dict):
-        if "lr_model" in model:
-            model = model["lr_model"]
-        elif "logistic_model" in model:
-            model = model["logistic_model"]
-        elif "model" in model:
-            model = model["model"]
-
-    return model
-
-try:
-    model = load_model()
-    model_loaded = True
-except Exception as e:
-    model_loaded = False
-    st.error("Model could not be loaded.")
-    st.code(str(e))
-
-# ---------------- SIDEBAR ----------------
-st.sidebar.title("🌦️ Weather Parameters")
-st.sidebar.write("Enter weather conditions below.")
-
-day = st.sidebar.slider("Day of Year", 1, 366, 180)
-
-pressure = st.sidebar.slider(
-    "Pressure (hPa)", 980.0, 1040.0, 1010.0
-)
-
-maxtemp = st.sidebar.slider(
-    "Maximum Temperature (°C)", 10.0, 45.0, 30.0
-)
-
-temperature = st.sidebar.slider(
-    "Temperature (°C)", 5.0, 40.0, 25.0
-)
-
-mintemp = st.sidebar.slider(
-    "Minimum Temperature (°C)", 0.0, 35.0, 20.0
-)
-
-dewpoint = st.sidebar.slider(
-    "Dew Point (°C)", 0.0, 30.0, 18.0
-)
-
-humidity = st.sidebar.slider(
-    "Humidity (%)", 0.0, 100.0, 60.0
-)
-
-cloud = st.sidebar.slider(
-    "Cloud Cover (%)", 0.0, 100.0, 50.0
-)
-
-sunshine = st.sidebar.slider(
-    "Sunshine (Hours)", 0.0, 15.0, 6.0
-)
-
-winddirection = st.sidebar.slider(
-    "Wind Direction (°)", 0.0, 360.0, 180.0
-)
-
-windspeed = st.sidebar.slider(
-    "Wind Speed", 0.0, 100.0, 10.0
-)
-
-# ---------------- FEATURES ----------------
-feature_names = [
-    "day",
-    "pressure",
-    "maxtemp",
-    "temperature",
-    "mintemp",
-    "dewpoint",
-    "humidity",
-    "cloud",
-    "sunshine",
-    "winddirection",
-    "windspeed"
+FEATURES = [
+    "day", "pressure", "maxtemp", "temperature",
+    "mintemp", "dewpoint", "humidity", "cloud",
+    "sunshine", "winddirection", "windspeed"
 ]
 
+st.title("🌧️ Rainfall Prediction System")
+st.write("Machine Learning Based Weather Prediction")
+st.write(
+    "Enter weather conditions to predict the possibility of rainfall."
+)
+
+# ---------------- MODEL LOADING ----------------
+
+@st.cache_resource
+def load_or_train_model():
+
+    model = None
+    model_source = ""
+
+    # First try loading saved model with joblib
+    if os.path.exists("rainfall_model.pkl"):
+        try:
+            model = joblib.load("rainfall_model.pkl")
+
+            if isinstance(model, dict):
+                for key in ["lr_model", "logistic_model", "model"]:
+                    if key in model:
+                        model = model[key]
+                        break
+
+            if hasattr(model, "predict"):
+                model_source = "Saved Machine Learning Model"
+            else:
+                model = None
+
+        except Exception:
+            model = None
+
+        # Fallback to pickle
+        if model is None:
+            try:
+                with open("rainfall_model.pkl", "rb") as file:
+                    model = pickle.load(file)
+
+                if isinstance(model, dict):
+                    for key in ["lr_model", "logistic_model", "model"]:
+                        if key in model:
+                            model = model[key]
+                            break
+
+                if not hasattr(model, "predict"):
+                    model = None
+                else:
+                    model_source = "Saved Machine Learning Model"
+
+            except Exception:
+                model = None
+
+    if model is not None:
+        return model, model_source, None, None
+
+    # If saved model cannot load, train from CSV
+    if not os.path.exists("Rainfall.csv"):
+        raise FileNotFoundError(
+            "Neither a readable model nor Rainfall.csv was found."
+        )
+
+    df = pd.read_csv("Rainfall.csv")
+    df.columns = df.columns.str.strip().str.lower()
+
+    if "rainfall" not in df.columns:
+        raise ValueError("Rainfall target column not found in CSV.")
+
+    missing = [c for c in FEATURES if c not in df.columns]
+    if missing:
+        raise ValueError(f"Missing dataset columns: {missing}")
+
+    X = df[FEATURES].apply(pd.to_numeric, errors="coerce")
+
+    y_raw = df["rainfall"].astype(str).str.strip().str.lower()
+
+    mapping = {
+        "yes": 1, "no": 0,
+        "1": 1, "0": 0,
+        "1.0": 1, "0.0": 0,
+        "true": 1, "false": 0
+    }
+
+    y = y_raw.map(mapping)
+
+    valid = y.notna() & X.notna().any(axis=1)
+    X = X.loc[valid]
+    y = y.loc[valid].astype(int)
+
+    if y.nunique() != 2:
+        raise ValueError("Dataset must contain both rainfall classes.")
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y,
+        test_size=0.20,
+        random_state=42,
+        stratify=y
+    )
+
+    trained_model = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("classifier", LogisticRegression(max_iter=1000))
+    ])
+
+    trained_model.fit(X_train, y_train)
+
+    accuracy = accuracy_score(
+        y_test, trained_model.predict(X_test)
+    )
+
+    matrix = confusion_matrix(
+        y_test,
+        trained_model.predict(X_test),
+        labels=[0, 1]
+    )
+
+    return (
+        trained_model,
+        "Model trained from Rainfall.csv",
+        accuracy,
+        matrix
+    )
+
+
+try:
+    model, model_source, trained_accuracy, trained_matrix = (
+        load_or_train_model()
+    )
+    st.success("Machine Learning Model is ready!")
+    st.caption("Model source: " + model_source)
+
+except Exception as e:
+    st.error("Model could not be loaded or trained.")
+    st.code(str(e))
+    st.stop()
+
+
+# ---------------- INPUTS ----------------
+
+st.sidebar.header("🌦️ Weather Parameters")
+
+day = st.sidebar.slider("Day of Year", 1, 366, 180)
+pressure = st.sidebar.slider("Pressure", 980.0, 1040.0, 1010.0)
+maxtemp = st.sidebar.slider("Maximum Temperature", 10.0, 45.0, 30.0)
+temperature = st.sidebar.slider("Temperature", 5.0, 40.0, 25.0)
+mintemp = st.sidebar.slider("Minimum Temperature", 0.0, 35.0, 20.0)
+dewpoint = st.sidebar.slider("Dew Point", 0.0, 30.0, 18.0)
+humidity = st.sidebar.slider("Humidity (%)", 0.0, 100.0, 60.0)
+cloud = st.sidebar.slider("Cloud Cover", 0.0, 100.0, 50.0)
+sunshine = st.sidebar.slider("Sunshine (Hours)", 0.0, 15.0, 6.0)
+winddirection = st.sidebar.slider("Wind Direction", 0.0, 360.0, 180.0)
+windspeed = st.sidebar.slider("Wind Speed", 0.0, 100.0, 10.0)
+
 input_data = pd.DataFrame([[
-    day,
-    pressure,
-    maxtemp,
-    temperature,
-    mintemp,
-    dewpoint,
-    humidity,
-    cloud,
-    sunshine,
-    winddirection,
-    windspeed
-]], columns=feature_names)
+    day, pressure, maxtemp, temperature, mintemp,
+    dewpoint, humidity, cloud, sunshine,
+    winddirection, windspeed
+]], columns=FEATURES)
+
 
 # ---------------- PREDICTION ----------------
-st.subheader("🔮 Rainfall Prediction")
 
-if st.button("Predict Rainfall 🌧️", type="primary"):
+st.header("🔮 Rainfall Prediction")
 
-    if model_loaded:
+if st.button("Predict Rainfall", type="primary"):
 
-        try:
-            prediction = model.predict(input_data)[0]
+    try:
+        prediction = model.predict(input_data)[0]
 
-            # Get probability from trained model
-            if hasattr(model, "predict_proba"):
-                probabilities = model.predict_proba(input_data)[0]
+        if not hasattr(model, "predict_proba"):
+            st.error("This model does not support probability prediction.")
+            st.stop()
 
-                classes = list(model.classes_)
+        probabilities = model.predict_proba(input_data)[0]
+        classes = list(model.classes_)
 
-                rain_probability = 0
-                no_rain_probability = 0
+        rain_probability = 0.0
+        no_rain_probability = 0.0
 
-                for cls, prob in zip(classes, probabilities):
-                    if str(cls).strip().lower() in ["1", "1.0", "yes", "rain", "true"]:
-                        rain_probability = float(prob) * 100
-                    else:
-                        no_rain_probability = float(prob) * 100
-
+        for cls, probability in zip(classes, probabilities):
+            if str(cls).strip().lower() in ["1", "1.0", "yes", "true"]:
+                rain_probability = float(probability) * 100
             else:
-                st.warning(
-                    "The saved model does not support probability prediction."
-                )
-                rain_probability = None
-                no_rain_probability = None
+                no_rain_probability = float(probability) * 100
 
-            # Prediction result
-            is_rain = str(prediction).strip().lower() in [
-                "1", "1.0", "yes", "rain", "true"
+        is_rain = str(prediction).strip().lower() in [
+            "1", "1.0", "yes", "true"
+        ]
+
+        st.divider()
+
+        if is_rain:
+            st.success("🌧️ Rainfall is Expected!")
+        else:
+            st.info("☀️ No Rainfall is Expected!")
+
+        col1, col2 = st.columns(2)
+
+        col1.metric(
+            "🌧️ Rainfall Probability",
+            f"{rain_probability:.2f}%"
+        )
+
+        col2.metric(
+            "☀️ No Rainfall Probability",
+            f"{no_rain_probability:.2f}%"
+        )
+
+        st.subheader("Probability Comparison")
+
+        probability_df = pd.DataFrame({
+            "Probability (%)": [
+                rain_probability,
+                no_rain_probability
             ]
+        }, index=["Rainfall", "No Rainfall"])
 
-            st.divider()
+        st.bar_chart(probability_df)
 
-            if is_rain:
-                st.success("🌧️ Rainfall is Expected!")
-            else:
-                st.info("☀️ No Rainfall is Expected!")
+        st.write("Rainfall Chance")
+        st.progress(int(round(rain_probability)))
 
-            # Probability metrics
-            if rain_probability is not None:
+        if rain_probability >= 70:
+            st.warning("High chance of rainfall.")
+        elif rain_probability >= 40:
+            st.info("Moderate chance of rainfall.")
+        else:
+            st.success("Low chance of rainfall.")
 
-                col1, col2 = st.columns(2)
+    except Exception as e:
+        st.error("Prediction failed.")
+        st.code(str(e))
 
-                with col1:
-                    st.metric(
-                        "🌧️ Rainfall Probability",
-                        f"{rain_probability:.2f}%"
-                    )
-
-                with col2:
-                    st.metric(
-                        "☀️ No Rainfall Probability",
-                        f"{no_rain_probability:.2f}%"
-                    )
-
-                # Probability chart
-                st.subheader("📊 Prediction Probability")
-
-                probability_chart = pd.DataFrame({
-                    "Probability (%)": [
-                        rain_probability,
-                        no_rain_probability
-                    ]
-                }, index=["Rainfall", "No Rainfall"])
-
-                st.bar_chart(probability_chart)
-
-                # Gauge-style progress
-                st.write("Rainfall Chance")
-                st.progress(
-                    min(max(int(rain_probability), 0), 100)
-                )
-
-                if rain_probability >= 70:
-                    st.warning("High chance of rainfall.")
-                elif rain_probability >= 40:
-                    st.info("Moderate chance of rainfall.")
-                else:
-                    st.success("Low chance of rainfall.")
-
-        except Exception as e:
-            st.error("Prediction error occurred.")
-            st.code(str(e))
 
 # ---------------- MODEL PERFORMANCE ----------------
+
 st.divider()
-st.subheader("📈 Model Performance")
+st.header("📊 Model Performance")
 
-col1, col2 = st.columns(2)
+if trained_accuracy is not None:
+    st.metric(
+        "Accuracy of Current Trained Model",
+        f"{trained_accuracy * 100:.2f}%"
+    )
 
-with col1:
+    st.subheader("Confusion Matrix")
+    st.dataframe(
+        pd.DataFrame(
+            trained_matrix,
+            index=["Actual No Rain", "Actual Rain"],
+            columns=["Predicted No Rain", "Predicted Rain"]
+        ),
+        use_container_width=True
+    )
+
+else:
     st.metric("Logistic Regression Accuracy", "83.78%")
-
-with col2:
     st.metric("Random Forest Accuracy", "78.38%")
 
-st.write("### Model Accuracy Comparison")
+    st.caption(
+        "These are the previously recorded project evaluation results."
+    )
 
-accuracy_df = pd.DataFrame({
-    "Accuracy (%)": [83.78, 78.38]
-}, index=["Logistic Regression", "Random Forest"])
+    st.subheader("Previously Recorded Confusion Matrix")
+    st.dataframe(
+        pd.DataFrame(
+            [[16, 8], [4, 46]],
+            index=["Actual No Rain", "Actual Rain"],
+            columns=["Predicted No Rain", "Predicted Rain"]
+        ),
+        use_container_width=True
+    )
 
-st.bar_chart(accuracy_df)
 
-# ---------------- CONFUSION MATRIX ----------------
-st.subheader("📊 Confusion Matrix")
+# ---------------- DATASET ANALYSIS ----------------
 
-confusion_matrix = pd.DataFrame(
-    [[16, 8], [4, 46]],
-    index=["Actual No Rain", "Actual Rain"],
-    columns=["Predicted No Rain", "Predicted Rain"]
-)
-
-st.dataframe(confusion_matrix, use_container_width=True)
-
-st.caption(
-    "Logistic Regression evaluation on the test dataset."
-)
-
-# ---------------- DATASET ----------------
 st.divider()
-st.subheader("📁 Dataset Analysis")
+st.header("📁 Dataset Analysis")
 
 if os.path.exists("Rainfall.csv"):
 
     try:
         df = pd.read_csv("Rainfall.csv")
 
-        st.write("### Dataset Overview")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Total Records", len(df))
+        c2.metric("Total Columns", len(df.columns))
+        c3.metric("Missing Values", int(df.isnull().sum().sum()))
 
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.metric("Total Records", len(df))
-
-        with col2:
-            st.metric("Total Features", len(df.columns))
-
-        with col3:
-            st.metric("Missing Values", int(df.isnull().sum().sum()))
-
-        st.write("### Dataset Preview")
+        st.subheader("Dataset Preview")
         st.dataframe(df.head(10), use_container_width=True)
 
-        st.write("### Dataset Statistics")
+        st.subheader("Dataset Statistics")
         st.dataframe(df.describe(), use_container_width=True)
 
         if "rainfall" in df.columns:
+            st.subheader("Rainfall Distribution")
+            st.bar_chart(df["rainfall"].value_counts())
 
-            st.write("### Rainfall Distribution")
-
-            rainfall_counts = df["rainfall"].value_counts()
-
-            st.bar_chart(rainfall_counts)
-
-        if "temperature" in df.columns:
-
-            st.write("### Temperature Analysis")
-
-            st.line_chart(df["temperature"])
-
-        if "humidity" in df.columns:
-
-            st.write("### Humidity Analysis")
-
-            st.line_chart(df["humidity"])
-
-        if "pressure" in df.columns:
-
-            st.write("### Pressure Analysis")
-
-            st.line_chart(df["pressure"])
+        for column in ["temperature", "humidity", "pressure"]:
+            if column in df.columns:
+                st.subheader(column.capitalize() + " Analysis")
+                st.line_chart(
+                    pd.to_numeric(df[column], errors="coerce")
+                )
 
     except Exception as e:
-        st.warning("Dataset analysis could not be loaded.")
+        st.warning("Dataset analysis unavailable.")
         st.code(str(e))
 
 else:
-    st.info(
-        "Rainfall.csv is not present in the repository. "
-        "Dataset charts will appear after adding the CSV file."
-    )
+    st.info("Rainfall.csv is not available for dataset charts.")
 
-# ---------------- FOOTER ----------------
+
+# ---------------- PROJECT DETAILS ----------------
+
 st.divider()
+st.header("👨‍🎓 Project Details")
 
-st.markdown("""
-### 👨‍🎓 Project Details
-
-*Project:* Rainfall Prediction Using Machine Learning
-
-*Student:* Anshul Saini
-
-*Roll Number:* 24012900030
-
-*Institute:* Shobhit University, Gangoh, Saharanpur
-
-*Academic Session:* 2026–2027
-
-*Department:* Faculty of Computer Applications
-""")
+st.write("**Project:** Rainfall Prediction Using Machine Learning")
+st.write("**Student:** Anshul Saini")
+st.write("**Roll Number:** 24012900030")
+st.write("**Institute:** Shobhit University, Gangoh, Saharanpur")
+st.write("**Academic Session:** 2026–2027")
+st.write("**Department:** Faculty of Computer Applications")
 
 st.caption(
     "Academic project for educational purposes. "
-    "Predictions depend on the trained model and input data."
+    "This application is not an official weather forecast."
 )
